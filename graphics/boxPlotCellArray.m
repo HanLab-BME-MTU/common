@@ -1,4 +1,14 @@
-function [sucess]=boxPlotCellArray(cellArrayData,nameList,convertFactor,notchOn,plotIndivPoint,varargin)
+function [sucess,pTable]=boxPlotCellArray(cellArrayData,nameList,convertFactor,notchOn,plotIndivPoint,varargin)
+% pTable: table of all pairwise comparisons actually computed, with columns
+%   Group1, Group2 (indices into nameList), p (raw p-value), stars (significance string).
+%   Populated regardless of whether the comparison was drawn on the plot, so the
+%   real p-values are always available even when only stars are shown visually.
+%   Significance thresholds (fixed lab convention for this figure set):
+%     *    p < 0.05
+%     **   p < 1e-3
+%     ***  p < 1e-5
+%     **** p < 1e-8
+%     n.s. otherwise
 % function []=boxPlotCellArray(cellArrayData,nameList,convertFactor,notchOn,plotIndivPoint,forceShowP) automatically converts cell array
 % format input to matrix input to use matlab function 'boxplot'
 % input: cellArrayData          cell array data
@@ -27,6 +37,8 @@ function [sucess]=boxPlotCellArray(cellArrayData,nameList,convertFactor,notchOn,
 idEmptyData = cellfun(@isempty,cellArrayData);
 cellArrayData(idEmptyData)=[];
 sucess=false;
+pTable = table('Size',[0 4],'VariableTypes',{'double','double','double','string'}, ...
+    'VariableNames',{'Group1','Group2','p','stars'});
 % Return when one of columns are all NaNs
 isAnyGroupAllNaNs = cellfun(@(x) all(isnan(x)), cellArrayData);
 if any(isAnyGroupAllNaNs)
@@ -428,6 +440,11 @@ for k=1:(numConditions-1)
                 % find the correnponding condition
                 p = c(c(:,1)==k & c(:,2)==ii,6);
             end
+            % Record every computed p-value regardless of whether it is drawn,
+            % so the caller can always retrieve the real number (e.g., to embed
+            % in an export filename or metadata) even though only stars are shown.
+            starsStr = pValueToStars(p);
+            pTable = [pTable; {k, ii, p, starsStr}]; %#ok<AGROW>
             if (p<0.05 && forceShowP~=2) || forceShowP==1 
 %                 q = quantile(cell2mat(cellArrayData(k:ii)),0.92);
                 q = max(cellfun(@(x) quantile(x,0.95),cellArrayData(k:ii)));
@@ -447,11 +464,10 @@ for k=1:(numConditions-1)
                 end
                 q=q+lineGap*0.5;
                 if horizontalPlot
-                    t=text(ax,maxPoint2+q, floor((k+ii)/2)+0.3, ['p=' num2str(p,'%2.2e') ' (r)']);
+                    t=text(ax,maxPoint2+q, floor((k+ii)/2)+0.3, starsStr);
                     t.Rotation=45;
                 else
-%                         text(ax,floor((k+ii)/2)+0.3, maxPoint2+q,['p=' num2str(p,'%2.2e') ' (r)'])
-                    text(ax,((k+ii)/2)-0.2, q,['p=' num2str(p,2)]); %'%2.2e'
+                text(ax,(k+ii)/2, q, starsStr, 'HorizontalAlignment','center');
                 end
             end
         end
@@ -491,19 +507,59 @@ end
 xlim auto
 ylim auto
 
-% Sample number writing on the base
+% Reserve vertical room so that (a) the N= labels at the bottom and (b) the
+% tallest significance bracket at the top never overlap the plotted data or
+% get clipped at the axes edge.
+curYLim = ylim;
+yRange = curYLim(2) - curYLim(1);
+bottomMargin = 0.14*yRange;
+topNeeded = curYLim(2);
+if ~isempty(qUsed)
+    topNeeded = max(topNeeded, max(qUsed) + lineGap*1.5);
+end
+topMargin = 0.06*yRange; % small breathing room even when there is no bracket
+newYLim = [curYLim(1)-bottomMargin, max(curYLim(2),topNeeded)+topMargin];
+ylim(ax,newYLim);
+
+% Sample number writing on the base (now sits in the reserved bottom margin).
+% Tagged separately so its font size can be fixed at 5pt below, independent of
+% the 7pt used for every other text element in this figure set.
 for k=1:numConditions
-    text(ax,k,ax.YLim(1)+lineGap,...
+    text(ax,k,newYLim(1)+0.4*bottomMargin,...
         ['N=' num2str(sum(~isnan(cellArrayData{k})))],...
-        'HorizontalAlignment','center');
+        'HorizontalAlignment','center','Tag','NLabel');
 end
 
 % text(ax,ii-1.5,ax.YLim(1)+lineGap,method)
 title(method)
 
 set(ax,'FontSize',7)
-set(findobj(ax,'Type','Text'),'FontSize',6)
+set(findobj(ax,'Type','Text'),'FontSize',7) % unified to 7pt across the whole figure set (was 6)
+set(findobj(ax,'Tag','NLabel'),'FontSize',5) % N= labels specifically use 5pt
 sucess=true;
 
 hold off
 
+end
+
+function starsStr = pValueToStars(p)
+% Fixed significance convention for this figure set:
+%   *    p < 0.05
+%   **   p < 1e-3
+%   ***  p < 1e-5
+%   **** p < 1e-8
+%   n.s. otherwise
+if isempty(p) || isnan(p)
+    starsStr = 'n.s.';
+elseif p < 1e-8
+    starsStr = '****';
+elseif p < 1e-5
+    starsStr = '***';
+elseif p < 1e-3
+    starsStr = '**';
+elseif p < 0.05
+    starsStr = '*';
+else
+    starsStr = 'n.s.';
+end
+end
