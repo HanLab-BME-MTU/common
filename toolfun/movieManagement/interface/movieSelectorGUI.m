@@ -181,6 +181,7 @@ packageList = {
     'QFSMPackage'
     'SegmentationPackage'
     'TFMPackage'
+    'TFM3DPackage'
     'TrackingPackage'
     'ParkinTranslocationScoringPackage'
     'WindowingPackage'
